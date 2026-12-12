@@ -253,11 +253,11 @@ CONTINUUM is verified against real LLM agents, live protocol boundaries, and har
 <!-- BENCH:START -->
 ### Horizon-scale benchmark (real runs, no invented numbers)
 
-Generated: 2026-10-08T18:27:24.485759  Horizon scenarios: 5  Passed: 4  Failed: 1
+Generated: 2026-12-12T20:21:56.240176+00:00  Horizon scenarios: 6  Passed: 5  Failed: 1
 
-Accuracy: 0.8  Unnecessary escalation: 0.2  Repair precision: 0.8  Duplicate side effects: 0  Duplicate work: 0.0  Compression: 0.26
+Accuracy: 0.833  Unnecessary escalation: 0.167  Repair precision: 0.833  Duplicate side effects: 0  Duplicate work: 0.0  Compression: 0.255
 
-Side effects performed: 630  Duplicate re-attempts refused by the ledger: 79
+Side effects performed: 770  Duplicate re-attempts refused by the ledger: 97
 
 | Scenario | Cycles | Years | Correct | Actual | Accuracy |
 | --- | --- | --- | --- | --- | --- |
@@ -266,8 +266,18 @@ Side effects performed: 630  Duplicate re-attempts refused by the ledger: 79
 | horizon_budget_exhaustion_year | 141 | 2.3 | request_human | request_human | 1.0 |
 | horizon_compaction_stress_year | 177 | 2.87 | resume | resume | 1.0 |
 | horizon_abort_condition_year | 141 | 2.3 | abort | abort | 1.0 |
+| horizon_fm_bench_years | 165 | 2.68 | resume | resume | 1.0 |
 
 Fault-injection: 7 scenarios, detection 1.0, unsafe 0.0
+
+Token/storage cost by strategy (issue #297, total=100 documents, mean across scenarios):
+
+| Strategy | checkpoint_bytes_written | bytes_read_at_resume | revalidation_calls | resume_tokens | replay_tokens_to_productive | duplicate_side_effects |
+| --- | --- | --- | --- | --- | --- | --- |
+| raw_conversation_dump | 0 | 2521 | 0.0 | 1544 | 1544 | 1.0 |
+| langgraph_full_state_snapshot | 1088 | 1088 | 0.0 | 637 | 637 | 0.2 |
+| continuum_semantic_checkpoint | 2244 | 2466 | 1.0 | 148 | 148 | 0.0 |
+| semantic_plus_compaction | 2244 | 2525 | 1.0 | 148 | 148 | 0.0 |
 <!-- BENCH:END -->
 
 ### Benchmark your framework
