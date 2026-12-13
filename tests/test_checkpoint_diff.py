@@ -8,7 +8,11 @@ from pathlib import Path
 
 from continuum.actions import ActionLedger
 from continuum.checkpoint import CheckpointManager
-from continuum.checkpoint.diff import compare_checkpoints, render_checkpoint_diff
+from continuum.checkpoint.diff import (
+    _RewindPreviewStorageView,
+    compare_checkpoints,
+    render_checkpoint_diff,
+)
 from continuum.cli import ExitCode, main
 from continuum.events import EventType
 from continuum.models import Run
@@ -154,3 +158,37 @@ def test_cli_diff_checkpoint_json_and_legacy_version_diff(tmp_path: Path) -> Non
     )
     assert code_miss == ExitCode.NOT_FOUND
     assert "no checkpoint" in err_miss
+
+
+def test_rewind_preview_caps_the_read_window_at_the_target(tmp_path: Path) -> None:
+    """A preview shows no history the rewind would discard (issue #2481)."""
+    db = str(tmp_path / "cp_bound.db")
+    with SQLiteStorage(db) as store:
+        store.create_run_started(Run(run_id="run_bound", goal="ship feature"))
+        for tiny_id in ("t1", "t2", "t3"):
+            store.append_event(
+                "run_bound", EventType.WORK_ADDED, {"task_id": tiny_id, "description": tiny_id}
+            )
+        target = CheckpointManager(store).checkpoint("run_bound", reason="three events")
+        for tiny_id in ("t4", "t5"):
+            store.append_event(
+                "run_bound", EventType.WORK_ADDED, {"task_id": tiny_id, "description": tiny_id}
+            )
+        inner_total = len(store.read_events("run_bound"))
+        view = _RewindPreviewStorageView(store, "run_bound", target)
+
+        # No upto: clamped to the target's sequence.
+        assert view._bound_upto(None) == target.state.source_sequence
+        # Above the target: clamped down to it, not passed through.
+        assert view._bound_upto(99) == target.state.source_sequence
+        # Below the target: honoured as passed.
+        assert view._bound_upto(1) == 1
+        # The three windows differ: the first two stop at the target, the last
+        # at the sequence asked for.
+        bound = target.state.source_sequence
+        assert len(view.read_events("run_bound")) == bound
+        assert len(view.read_events("run_bound", upto=99)) == bound
+        assert len(view.read_events("run_bound", upto=1)) == 1
+        assert bound < inner_total
+        # The inner store still reads the whole run, checkpoint events included.
+        assert len(store.read_events("run_bound")) == inner_total
