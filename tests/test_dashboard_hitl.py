@@ -20,6 +20,7 @@ import pytest
 
 from continuum.actions import ActionLedger
 from continuum.dashboard.app import MAX_DASHBOARD_BODY, make_dashboard_server
+from continuum.dashboard.hitl import HitlUnauthorized
 from continuum.events import EventType
 from continuum.models import Origin, Run
 from continuum.storage import SQLiteStorage
@@ -380,3 +381,38 @@ def test_drain_limit_answers_413_before_the_body_is_consumed(
 
 
 EOF_MARK = None
+
+
+# --- the unset-token refusal, the read-only-by-default guarantee --------------------- #
+
+
+def test_authorize_refuses_and_names_the_variable_when_it_is_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing variable is a refusal, not an open door (#2476)."""
+    from continuum.dashboard.hitl import authorize_hitl
+
+    monkeypatch.delenv("CONTINUUM_DASHBOARD_TOKEN", raising=False)
+    with pytest.raises(HitlUnauthorized) as caught:
+        authorize_hitl("anything")
+    assert "set CONTINUUM_DASHBOARD_TOKEN to enable dashboard mutations" in str(caught.value)
+    # The refusal names the server's variable, not the caller's token.
+    assert "invalid dashboard token" not in str(caught.value)
+
+
+def test_authorize_refuses_an_empty_variable_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    from continuum.dashboard.hitl import authorize_hitl
+
+    monkeypatch.setenv("CONTINUUM_DASHBOARD_TOKEN", "")
+    with pytest.raises(HitlUnauthorized):
+        authorize_hitl("")
+
+
+def test_mutations_refused_when_the_server_has_no_token(
+    db: str, addr: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the real endpoint: unset the variable and every POST is refused."""
+    monkeypatch.delenv("CONTINUUM_DASHBOARD_TOKEN", raising=False)
+    status, body = post(addr, "/action/confirm", {"run_id": "run_1", "token": "op-secret"})
+    assert status == 403
+    assert "set CONTINUUM_DASHBOARD_TOKEN to enable dashboard mutations" in body
