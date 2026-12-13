@@ -20,6 +20,11 @@ import pytest
 
 from continuum.actions import ActionLedger
 from continuum.dashboard.app import MAX_DASHBOARD_BODY, make_dashboard_server
+from continuum.dashboard.hitl import (
+    DEFAULT_HITL_TOKEN_ENV,
+    HitlUnauthorized,
+    authorize_hitl,
+)
 from continuum.events import EventType
 from continuum.models import Origin, Run
 from continuum.storage import SQLiteStorage
@@ -380,3 +385,29 @@ def test_drain_limit_answers_413_before_the_body_is_consumed(
 
 
 EOF_MARK = None
+
+
+# #2476: the guarantee "read-only unless the server sets a token" lives in one
+# `raise`. These two call `authorize_hitl` directly, so the line is covered
+# without a running server.
+def test_authorize_hitl_refuses_when_the_server_has_no_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(DEFAULT_HITL_TOKEN_ENV, raising=False)
+
+    with pytest.raises(HitlUnauthorized) as refused:
+        authorize_hitl("anything-the-client-sends")
+
+    assert str(refused.value) == f"set {DEFAULT_HITL_TOKEN_ENV} to enable dashboard mutations"
+
+
+def test_authorize_hitl_refuses_a_wrong_or_missing_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(DEFAULT_HITL_TOKEN_ENV, "the-real-token")
+
+    for sent in (None, "", "not-the-real-token"):
+        with pytest.raises(HitlUnauthorized) as refused:
+            authorize_hitl(sent)
+        assert str(refused.value) == "invalid dashboard token"
+
+    # And the matching token passes.
+    authorize_hitl("the-real-token")
