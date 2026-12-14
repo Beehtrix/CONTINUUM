@@ -27,11 +27,17 @@ def _run(run_id: str, *, parent: str | None = None, metadata: dict | None = None
 
 def _populate(store: SQLiteStorage) -> None:
     store.create_run(_run("run_p"))
+    # The other parent a stray link points at; the column needs a real row.
+    store.create_run(_run("run_x"))
     store.create_run(_run("run_modern", parent="run_p"))
     # The pre-column convention: the link lives in metadata only.
     store.create_run(_run("run_legacy", metadata={"parent_run_id": "run_p"}))
     # A metadata link to another parent is not this run's child.
     store.create_run(_run("run_other", metadata={"parent_run_id": "run_x"}))
+    # A row whose column names another parent is not this run's child either,
+    # even when its metadata names this one: the column is the newer record, so
+    # it wins over the pre-column convention.
+    store.create_run(_run("run_elsewhere", parent="run_x", metadata={"parent_run_id": "run_p"}))
     store.create_run(_run("run_stranger"))
 
 
@@ -41,6 +47,8 @@ def test_children_of_follows_both_links_and_skips_another_parent(tmp_path: Path)
         found = {run.run_id for run in children_of(store, "run_p")}
         assert found == {"run_modern", "run_legacy"}
         assert children_of(store, "run_nobody") == []
+        # run_x owns its own child, and run_elsewhere stays with run_x.
+        assert {run.run_id for run in children_of(store, "run_x")} == {"run_other", "run_elsewhere"}
 
 
 def test_children_of_skips_a_row_that_is_not_a_run() -> None:
