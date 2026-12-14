@@ -7,28 +7,46 @@ base class answers them with a no-op instead of raising.
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import pytest
 
-from continuum.adapters import AgentAdapter
-from continuum.models import SemanticState
+from continuum.adapters import AgentAdapter, GenericAgentAdapter
+from continuum.models import Goal, Run, SemanticState, StateCheckpoint
+from continuum.recovery import RecoveryDecision
+from continuum.storage import SQLiteStorage
 
 
 class StepOnlyAdapter(AgentAdapter):
-    """The smallest adapter the interface allows: no lifecycle overrides."""
+    """The smallest adapter the interface allows: no lifecycle overrides.
+
+    The four abstract methods are real, not stubs: `capture_state`,
+    `restore_state` and `resume` go to the library's own adapter over a store of
+    their own, so a checkpoint is a checkpoint and a decision is a decision. The
+    lifecycle calls come from `AgentAdapter`, which is what this test is about.
+    """
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self._storage = SQLiteStorage(f"{tempfile.mkdtemp()}/adapter.db")
+        self._delegate = GenericAgentAdapter(self._storage)
 
-    def capture_state(self, run_id: str, state: SemanticState, **kwargs: Any) -> SemanticState:
+    def capture_state(
+        self,
+        run_id: str,
+        state: SemanticState,
+        *,
+        environment: Any = None,
+        reason: str = "",
+    ) -> StateCheckpoint:
         self.calls.append(("capture_state", (run_id,)))
-        return state
+        return self._delegate.capture_state(run_id, state, environment=environment, reason=reason)
 
     def restore_state(self, run_id: str, *, replay: bool = True) -> SemanticState:
         self.calls.append(("restore_state", (run_id,)))
-        raise NotImplementedError
+        return self._delegate.restore_state(run_id, replay=replay)
 
     def intercept_action(
         self,
@@ -41,6 +59,7 @@ class StepOnlyAdapter(AgentAdapter):
         scoped_to_run: bool = True,
         dep_scope: str | None = None,
     ) -> Any:
+        del arguments, volatile, scoped_to_run, dep_scope
         self.calls.append(("intercept_action", (run_id, action_type)))
         return action_fn()
 
@@ -50,14 +69,22 @@ class StepOnlyAdapter(AgentAdapter):
         *,
         current_environment: Any = None,
         expected_model: str | None = None,
-    ) -> Any:
+    ) -> RecoveryDecision:
         self.calls.append(("resume", (run_id,)))
-        raise NotImplementedError
+        return self._delegate.resume(
+            run_id, current_environment=current_environment, expected_model=expected_model
+        )
+
+    def close(self) -> None:
+        self._storage.close()
 
 
 @pytest.fixture
 def adapter() -> StepOnlyAdapter:
-    return StepOnlyAdapter()
+    made = StepOnlyAdapter()
+    made._storage.create_run(Run(run_id="run_1", goal="read the logs"))
+    yield made
+    made.close()
 
 
 def test_an_adapter_with_only_the_abstract_methods_can_be_built(adapter: StepOnlyAdapter) -> None:
@@ -115,3 +142,16 @@ def test_the_defaults_are_overridable_without_touching_the_rest(adapter: StepOnl
     assert seen == [("p", "c"), ("p", "2/8")]
     # A subclass that overrides two of the three keeps the third as a no-op.
     assert recording.complete_subagent("p", "c") is None
+
+
+def test_the_fake_satisfies_the_interface_it_presents(adapter: StepOnlyAdapter) -> None:
+    # The findings on the first version: capture_state returned the state it was
+    # given instead of a checkpoint, and the other two raised. A fixture like
+    # that cannot stand as an example of a working adapter.
+    checkpoint = adapter.capture_state(
+        "run_1", SemanticState(run_id="run_1", goal=Goal(description="read the logs"))
+    )
+    assert isinstance(checkpoint, StateCheckpoint)
+    assert checkpoint.run_id == "run_1"
+    assert adapter.restore_state("run_1") == checkpoint.state
+    assert adapter.resume("run_1") is not None
