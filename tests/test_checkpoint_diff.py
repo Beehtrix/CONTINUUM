@@ -192,3 +192,13 @@ def test_rewind_preview_caps_the_read_window_at_the_target(tmp_path: Path) -> No
         assert bound < inner_total
         # The inner store still reads the whole run, checkpoint events included.
         assert len(store.read_events("run_bound")) == inner_total
+
+        # Archived history obeys the same cap: after compaction the preview must
+        # still stop at the target, or an uncertain action from after the
+        # checkpoint would show up in it (#2481, checked on 771eb024).
+        store.compact_run("run_bound")
+        archived = list(store.read_archived_events("run_bound"))
+        assert archived[-1].sequence > bound
+        assert list(view.read_all_events("run_bound")) == archived[:bound]
+        assert list(view.read_all_events("run_bound", upto=99)) == archived[:bound]
+        assert list(view.read_all_events("run_bound", upto=1)) == archived[:1]
