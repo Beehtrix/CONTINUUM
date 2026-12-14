@@ -9,9 +9,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from continuum.events import EventType
+from continuum.events import Event, EventType
 from continuum.models import Run
-from continuum.recovery.observations import collect_observations, observation_status
+from continuum.recovery.observations import (
+    _entry_from_event,
+    _resolved_path,
+    collect_observations,
+    observation_status,
+)
 from continuum.storage import SQLiteStorage
 
 
@@ -31,13 +36,47 @@ def test_the_pass_skips_other_events_and_drops_a_malformed_one(tmp_path: Path) -
         store.append_event(
             "run_o", EventType.TOOL_COMPLETED, {"tool": "write", "path": "a.txt", "bytes": 5}
         )
-        # Not TOOL_COMPLETED: skipped by the loop's `continue` (line 190).
-        store.append_event("run_o", EventType.WORK_ADDED, {"task_id": "t1", "description": "x"})
-        # TOOL_COMPLETED with no path: dropped by _entry_from_event (line 124).
+        # Not TOOL_COMPLETED, and a path is present, so the event-type branch is
+        # what skips it, not the path check.
+        store.append_event(
+            "run_o",
+            EventType.WORK_ADDED,
+            {"task_id": "t1", "description": "x", "path": "b.txt"},
+        )
+        # TOOL_COMPLETED with a path but no tool: skipped at _resolved_path, so
+        # the branch needs a path to be reached at all.
         store.append_event("run_o", EventType.TOOL_COMPLETED, {"tool": "write"})
+        # TOOL_COMPLETED with a path and no usable tool: _entry_from_event's own
+        # guard, which the missing-path event never reaches.
+        store.append_event("run_o", EventType.TOOL_COMPLETED, {"path": "c.txt"})
 
         observations = collect_observations(store, "run_o", after_sequence=0, root=tmp_path)
 
     assert [(row["path"], row["status"]) for row in observations.rows] == [("a.txt", "recorded")]
     # Recorded is not drift: the file still matches what was logged.
     assert observations.drift == []
+
+
+def test_a_malformed_payload_is_rejected_by_the_entry_guard() -> None:
+    # The missing-path event never reaches _entry_from_event: _resolved_path
+    # drops it first. A path without a tool is the event that reaches the guard.
+    event = Event(
+        run_id="run_o",
+        sequence=1,
+        event_id="evt_1",
+        type=EventType.TOOL_COMPLETED,
+        payload={"path": "c.txt"},
+    )
+    assert _resolved_path(event, Path.cwd()) is not None
+    assert _entry_from_event(event, Path.cwd()) is None
+
+
+def test_a_missing_path_is_rejected_before_the_entry_guard() -> None:
+    event = Event(
+        run_id="run_o",
+        sequence=2,
+        event_id="evt_2",
+        type=EventType.TOOL_COMPLETED,
+        payload={"tool": "write"},
+    )
+    assert _resolved_path(event, Path.cwd()) is None
