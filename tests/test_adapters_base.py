@@ -30,7 +30,8 @@ class StepOnlyAdapter(AgentAdapter):
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
-        self._storage = SQLiteStorage(f"{tempfile.mkdtemp()}/adapter.db")
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._storage = SQLiteStorage(f"{self._tmpdir.name}/adapter.db")
         self._delegate = GenericAgentAdapter(self._storage)
 
     def capture_state(
@@ -58,10 +59,19 @@ class StepOnlyAdapter(AgentAdapter):
         volatile: Sequence[str] = (),
         scoped_to_run: bool = True,
         dep_scope: str | None = None,
+        key: str | None = None,
     ) -> Any:
-        del arguments, volatile, scoped_to_run, dep_scope
         self.calls.append(("intercept_action", (run_id, action_type)))
-        return action_fn()
+        return self._delegate.intercept_action(
+            run_id,
+            action_type,
+            action_fn,
+            arguments,
+            volatile=volatile,
+            scoped_to_run=scoped_to_run,
+            key=key,
+            dep_scope=dep_scope,
+        )
 
     def resume(
         self,
@@ -69,14 +79,19 @@ class StepOnlyAdapter(AgentAdapter):
         *,
         current_environment: Any = None,
         expected_model: str | None = None,
+        replay: bool = True,
     ) -> RecoveryDecision:
         self.calls.append(("resume", (run_id,)))
         return self._delegate.resume(
-            run_id, current_environment=current_environment, expected_model=expected_model
+            run_id,
+            current_environment=current_environment,
+            expected_model=expected_model,
+            replay=replay,
         )
 
     def close(self) -> None:
         self._storage.close()
+        self._tmpdir.cleanup()
 
 
 @pytest.fixture
@@ -107,6 +122,7 @@ def test_complete_subagent_default_does_nothing(adapter: StepOnlyAdapter) -> Non
 
 
 def test_compact_context_default_does_nothing(adapter: StepOnlyAdapter) -> None:
+    events_before = list(adapter._storage.read_events("run_1"))
     assert adapter.compact_context("run_1", retained_events=10, compacted_events=40) is None
     assert (
         adapter.compact_context(
@@ -114,7 +130,9 @@ def test_compact_context_default_does_nothing(adapter: StepOnlyAdapter) -> None:
         )
         is None
     )
+    # No event was written to the log, not only no adapter call.
     assert adapter.calls == []
+    assert list(adapter._storage.read_events("run_1")) == events_before
 
 
 def test_the_defaults_are_overridable_without_touching_the_rest(adapter: StepOnlyAdapter) -> None:
@@ -155,3 +173,5 @@ def test_the_fake_satisfies_the_interface_it_presents(adapter: StepOnlyAdapter) 
     assert checkpoint.run_id == "run_1"
     assert adapter.restore_state("run_1") == checkpoint.state
     assert adapter.resume("run_1") is not None
+    # The interface accepts replay as a keyword, so the fake must forward it.
+    assert adapter.resume("run_1", replay=False) is not None
