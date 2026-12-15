@@ -206,6 +206,8 @@ def test_rewind_preview_caps_the_read_window_at_the_target(tmp_path: Path) -> No
         assert list(view.read_all_events("run_bound")) == archived[:bound]
         assert list(view.read_all_events("run_bound", upto=99)) == archived[:bound]
         assert list(view.read_all_events("run_bound", upto=1)) == archived[:1]
+
+
 def _state(sequence: int, completed: int) -> SemanticState:
     return SemanticState(
         run_id="run_1",
