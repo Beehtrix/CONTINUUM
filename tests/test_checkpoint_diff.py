@@ -174,7 +174,8 @@ def test_rewind_preview_caps_the_read_window_at_the_target(tmp_path: Path) -> No
             store.append_event(
                 "run_bound", EventType.WORK_ADDED, {"task_id": tiny_id, "description": tiny_id}
             )
-        inner_total = len(store.read_events("run_bound"))
+        inner_events = list(store.read_events("run_bound"))
+        inner_total = len(inner_events)
         view = _RewindPreviewStorageView(store, "run_bound", target)
 
         # No upto: clamped to the target's sequence.
@@ -186,9 +187,9 @@ def test_rewind_preview_caps_the_read_window_at_the_target(tmp_path: Path) -> No
         # The three windows differ: the first two stop at the target, the last
         # at the sequence asked for.
         bound = target.state.source_sequence
-        assert len(view.read_events("run_bound")) == bound
-        assert len(view.read_events("run_bound", upto=99)) == bound
-        assert len(view.read_events("run_bound", upto=1)) == 1
+        assert list(view.read_events("run_bound")) == inner_events[:bound]
+        assert list(view.read_events("run_bound", upto=99)) == inner_events[:bound]
+        assert list(view.read_events("run_bound", upto=1)) == inner_events[:1]
         assert bound < inner_total
         # The inner store still reads the whole run, checkpoint events included.
         assert len(store.read_events("run_bound")) == inner_total
