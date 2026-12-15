@@ -33,15 +33,17 @@ def test_the_pass_skips_other_events_and_drops_a_malformed_one(tmp_path: Path) -
     with SQLiteStorage(str(tmp_path / "obs.db")) as store:
         store.create_run(Run(run_id="run_o", goal="watch the file"))
         (tmp_path / "a.txt").write_bytes(b"hello")
+        (tmp_path / "b.txt").write_bytes(b"world")
         store.append_event(
             "run_o", EventType.TOOL_COMPLETED, {"tool": "write", "path": "a.txt", "bytes": 5}
         )
-        # Not TOOL_COMPLETED, and a path is present, so the event-type branch is
-        # what skips it, not the path check.
+        # Not TOOL_COMPLETED, but the payload is otherwise a valid observation
+        # (tool, existing path, matching bytes), so only the event-type guard
+        # keeps it out of the rows.
         store.append_event(
             "run_o",
             EventType.WORK_ADDED,
-            {"task_id": "t1", "description": "x", "path": "b.txt"},
+            {"task_id": "t1", "description": "x", "tool": "write", "path": "b.txt", "bytes": 5},
         )
         # TOOL_COMPLETED with a path but no tool: skipped at _resolved_path, so
         # the branch needs a path to be reached at all.
