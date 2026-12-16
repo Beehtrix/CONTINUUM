@@ -15,22 +15,21 @@ import sys
 from pathlib import Path
 
 
-def _run_module(*argv: str) -> subprocess.CompletedProcess[str]:
+def _env() -> dict[str, str]:
     # PYTHONPATH makes the child import continuum from src/ rather than an
     # installed copy; the rest of the environment is inherited so the
     # interpreter can start on every platform.
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
-    return subprocess.run(
-        [sys.executable, "-m", *argv],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
+    return {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
 
 
 def test_the_package_runs_as_a_module() -> None:
     """`python -m continuum` prints the version and exits 0."""
-    result = _run_module("continuum", "--version")
+    result = subprocess.run(
+        [sys.executable, "-m", "continuum", "--version"],
+        env=_env(),
+        capture_output=True,
+        text=True,
+    )
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("continuum ")
@@ -39,7 +38,12 @@ def test_the_package_runs_as_a_module() -> None:
 
 def test_the_cli_package_still_runs_as_a_module() -> None:
     """The older, longer form keeps working unchanged."""
-    result = _run_module("continuum.cli", "--version")
+    result = subprocess.run(
+        [sys.executable, "-m", "continuum.cli", "--version"],
+        env=_env(),
+        capture_output=True,
+        text=True,
+    )
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("continuum ")
@@ -47,7 +51,12 @@ def test_the_cli_package_still_runs_as_a_module() -> None:
 
 def test_the_package_entry_point_reports_a_usage_error() -> None:
     """An unknown command exits non-zero through the same dispatch, not a traceback."""
-    result = _run_module("continuum", "no-such-command")
+    result = subprocess.run(
+        [sys.executable, "-m", "continuum", "no-such-command"],
+        env=_env(),
+        capture_output=True,
+        text=True,
+    )
 
     assert result.returncode != 0
     assert "Traceback" not in result.stderr
