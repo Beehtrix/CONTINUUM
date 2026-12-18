@@ -3360,12 +3360,14 @@ async def test_complete_run_gives_up_when_a_writer_keeps_winning(
 
     def _always_conflict(*args: Any, **kwargs: Any) -> Any:
         calls["n"] += 1
-        raise ConcurrentWriteError("chain advanced under us")
+        raise ConcurrentWriteError(f"chain advanced under us (attempt {calls['n']})")
 
     monkeypatch.setattr(ctx.storage, "append_event", _always_conflict)
 
-    with pytest.raises(ToolError):
+    with pytest.raises(ToolError) as raised:
         await call(server, "continuum_complete_run", run_id="run_1")
+    assert isinstance(raised.value.__cause__, ConcurrentWriteError)
+    assert "attempt 3" in str(raised.value.__cause__)
     assert calls["n"] == 3
 
 
