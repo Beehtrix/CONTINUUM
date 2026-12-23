@@ -3366,6 +3366,8 @@ async def test_confirming_high_risk_action_returns_immediate_review(
         assert request.payload["immediate"] is True
         assert request.payload["parked"] is False
         assert not any(event.type is EventType.REVIEW_CONFIRMED for event in events)
+
+
 # --- failure arms named in #2483 --------------------------------------------- #
 
 
