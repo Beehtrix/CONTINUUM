@@ -3418,8 +3418,6 @@ async def test_intercept_action_ledger_error_raises_tool_error(
         )
 
 
-
-
 # --- failure arms named in #2483 --------------------------------------------- #
 
 
